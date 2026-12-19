@@ -3,8 +3,11 @@ package com.example.shuffler;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
@@ -13,28 +16,50 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 
 public class FloatingWindowService extends Service {
 
+    public static final int FLOAT_MODE_CLASSIC = 0;
+    public static final int FLOAT_MODE_COMPAT = 1;
+    public static volatile int floatMode = FLOAT_MODE_CLASSIC;
+
     public static volatile boolean isRunning = false;
     private static volatile FloatingWindowService instance;
 
+    private static final String PREFS_NAME = "shuffler_prefs";
+    private static final String KEY_FLOAT_MODE = "float_mode";
+
     private WindowManager wm;
-    private TextView floatingView;
+    private FrameLayout rootContainer;
+    private TextView capsuleView;
     private WindowManager.LayoutParams params;
 
-    private final Handler touchHandler = new Handler(Looper.getMainLooper());
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private Runnable longPressRunnable;
+
+    private int capsuleWidth, capsuleHeight;
+
+    public static int getSavedFloatMode(Context ctx) {
+        SharedPreferences sp = ctx.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        return sp.getInt(KEY_FLOAT_MODE, FLOAT_MODE_CLASSIC);
+    }
 
     @Override
     public void onCreate() {
         super.onCreate();
         instance = this;
+        SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        int saved = sp.getInt(KEY_FLOAT_MODE, FLOAT_MODE_CLASSIC);
+        floatMode = (saved == FLOAT_MODE_COMPAT) ? FLOAT_MODE_COMPAT : FLOAT_MODE_CLASSIC;
     }
 
     @Override
@@ -48,19 +73,31 @@ public class FloatingWindowService extends Service {
             startForeground(1, makeNotification());
         } catch (Exception ignored) {
         }
-        if (floatingView == null) {
+        if (rootContainer == null) {
             createFloating();
         }
-        updateButtonText();
         isRunning = true;
         return START_STICKY;
     }
 
+    public static void setFloatMode(Context ctx, int mode) {
+        floatMode = mode;
+        if (ctx != null) {
+            SharedPreferences sp = ctx.getApplicationContext()
+                    .getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            sp.edit().putInt(KEY_FLOAT_MODE, mode).apply();
+        }
+        refreshMode();
+    }
+
     public static void refreshButtonText() {
         FloatingWindowService s = instance;
-        if (s != null && s.floatingView != null) {
-            s.updateButtonText();
-        }
+        if (s != null) s.updateCapsuleText();
+    }
+
+    public static void refreshMode() {
+        FloatingWindowService s = instance;
+        if (s != null) s.updateCapsuleText();
     }
 
     private Notification makeNotification() {
@@ -88,41 +125,43 @@ public class FloatingWindowService extends Service {
 
     private void createFloating() {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        capsuleWidth = dp(76);
+        capsuleHeight = dp(44);
 
-        final TextView btn = new TextView(this);
-        btn.setText("打乱");
-        btn.setTextColor(Color.WHITE);
-        btn.setTextSize(14);
-        btn.setTypeface(null, Typeface.BOLD);
-        btn.setPadding(dp(20), dp(12), dp(20), dp(12));
-        btn.setGravity(Gravity.CENTER);
-
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#E67bc87f"));
-        bg.setCornerRadius(dp(24));
-        btn.setBackground(bg);
-        btn.setElevation(dp(4));
+        rootContainer = new FrameLayout(this);
 
         int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 : WindowManager.LayoutParams.TYPE_PHONE;
 
         params = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
+                capsuleWidth,
+                capsuleHeight,
                 type,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
         params.gravity = Gravity.TOP | Gravity.START;
         params.x = 100;
-        params.y = 300;
+        params.y = 200;
 
-        btn.setOnTouchListener(new View.OnTouchListener() {
+        capsuleView = new TextView(this);
+        capsuleView.setText(MainActivity.currentMode == MainActivity.MODE_MOXI ? "雾溪" : "打乱");
+        capsuleView.setTextColor(Color.WHITE);
+        capsuleView.setTextSize(13);
+        capsuleView.setTypeface(null, Typeface.BOLD);
+        capsuleView.setGravity(Gravity.CENTER);
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#E67bc87f"));
+        bg.setCornerRadius(dp(22));
+        capsuleView.setBackground(bg);
+
+        capsuleView.setOnTouchListener(new View.OnTouchListener() {
             float dx0, dy0;
             int ox, oy;
             long t0;
-            boolean moved;
-            boolean longPressed;
+            boolean moved, longPressed;
 
             @Override
             public boolean onTouch(View v, MotionEvent e) {
@@ -135,10 +174,7 @@ public class FloatingWindowService extends Service {
                         t0 = System.currentTimeMillis();
                         moved = false;
                         longPressed = false;
-
-                        if (longPressRunnable != null) {
-                            touchHandler.removeCallbacks(longPressRunnable);
-                        }
+                        if (longPressRunnable != null) handler.removeCallbacks(longPressRunnable);
                         longPressRunnable = new Runnable() {
                             @Override public void run() {
                                 if (!moved) {
@@ -147,33 +183,29 @@ public class FloatingWindowService extends Service {
                                 }
                             }
                         };
-                        touchHandler.postDelayed(longPressRunnable, 600);
+                        handler.postDelayed(longPressRunnable, 600);
                         return true;
-
                     case MotionEvent.ACTION_MOVE:
                         float dx = e.getRawX() - dx0;
                         float dy = e.getRawY() - dy0;
                         if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
                             moved = true;
-                            if (longPressRunnable != null) {
-                                touchHandler.removeCallbacks(longPressRunnable);
-                            }
+                            if (longPressRunnable != null) handler.removeCallbacks(longPressRunnable);
                         }
                         if (moved) {
                             params.x = ox + (int) dx;
                             params.y = oy + (int) dy;
-                            wm.updateViewLayout(v, params);
+                            pushParams();
                         }
                         return true;
-
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
-                        if (longPressRunnable != null) {
-                            touchHandler.removeCallbacks(longPressRunnable);
-                        }
-                        if (!moved && !longPressed
-                                && System.currentTimeMillis() - t0 < 400) {
-                            doShuffle();
+                        if (longPressRunnable != null) handler.removeCallbacks(longPressRunnable);
+                        if (moved) {
+                            clampPosition();
+                            pushParams();
+                        } else if (!longPressed && System.currentTimeMillis() - t0 < 400) {
+                            onCapsuleClick();
                         }
                         return true;
                 }
@@ -181,28 +213,56 @@ public class FloatingWindowService extends Service {
             }
         });
 
-        floatingView = btn;
-        wm.addView(floatingView, params);
+        rootContainer.addView(capsuleView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        wm.addView(rootContainer, params);
+    }
+
+    private void onCapsuleClick() {
+        if (floatMode == FLOAT_MODE_COMPAT) {
+            openInputPanel();
+        } else {
+            doShuffle();
+        }
+    }
+
+    private void openInputPanel() {
+        try {
+            Intent intent = new Intent(this, InputPanelActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            PendingIntent pi = PendingIntent.getActivity(this, 0, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                            | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                            ? PendingIntent.FLAG_IMMUTABLE : 0));
+            pi.send();
+        } catch (Exception e) {
+            try {
+                Intent intent = new Intent(this, InputPanelActivity.class);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+            } catch (Exception ignored) {}
+        }
     }
 
     private void toggleMode() {
         if (MainActivity.currentMode == MainActivity.MODE_SHUFFLE) {
             MainActivity.currentMode = MainActivity.MODE_MOXI;
-            toast("已切换为：雾溪文字\n再次点击悬浮窗即可转换");
+            toast("已切换为：雾溪文字");
         } else {
             MainActivity.currentMode = MainActivity.MODE_SHUFFLE;
-            toast("已切换为：打乱模式\n再次点击悬浮窗即可打乱");
+            toast("已切换为：打乱模式");
         }
-        updateButtonText();
+        updateCapsuleText();
         if (MainActivity.modeChangeListener != null) {
             MainActivity.modeChangeListener.run();
         }
     }
 
-    private void updateButtonText() {
-        if (floatingView != null) {
-            floatingView.setText(
-                    MainActivity.currentMode == MainActivity.MODE_MOXI ? "雾溪" : "打乱");
+    private void updateCapsuleText() {
+        if (capsuleView != null) {
+            capsuleView.setText(MainActivity.currentMode == MainActivity.MODE_MOXI ? "雾溪" : "打乱");
         }
     }
 
@@ -213,10 +273,24 @@ public class FloatingWindowService extends Service {
             return;
         }
         String err = svc.shuffleCurrentEditText();
-        if (err != null) {
-            toast("转换失败：" + err);
+        if (err != null) toast("转换失败：" + err);
+    }
+
+    private void pushParams() {
+        if (wm != null && rootContainer != null && rootContainer.isAttachedToWindow()) {
+            try {
+                wm.updateViewLayout(rootContainer, params);
+            } catch (Exception ignored) {
+            }
         }
-        // 成功时静默
+    }
+
+    private void clampPosition() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int maxX = Math.max(0, dm.widthPixels - capsuleWidth);
+        int maxY = Math.max(0, dm.heightPixels - capsuleHeight);
+        params.x = Math.min(Math.max(0, params.x), maxX);
+        params.y = Math.min(Math.max(0, params.y), maxY);
     }
 
     private void toast(String s) {
@@ -227,15 +301,13 @@ public class FloatingWindowService extends Service {
     public void onDestroy() {
         isRunning = false;
         instance = null;
-        if (longPressRunnable != null) {
-            touchHandler.removeCallbacks(longPressRunnable);
-        }
-        if (floatingView != null && wm != null) {
+        if (longPressRunnable != null) handler.removeCallbacks(longPressRunnable);
+        if (rootContainer != null && wm != null) {
             try {
-                wm.removeView(floatingView);
+                wm.removeView(rootContainer);
             } catch (Exception ignored) {
             }
-            floatingView = null;
+            rootContainer = null;
         }
         super.onDestroy();
     }

@@ -69,7 +69,6 @@ public class MainActivity extends Activity {
     private AlertDialog revokeDialog;
     private boolean refreshDialogOnResume = false;
 
-    // ============ 对外静态转换接口 ============
     public static String transformEncode(String input) {
         if (currentMode == MODE_MOXI) return toMoxi(input);
         return TextShuffler.shuffle(input);
@@ -137,10 +136,12 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ============ 生命周期 ============
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        FloatingWindowService.floatMode = FloatingWindowService.getSavedFloatMode(this);
+
         setContentView(buildUI());
         if (savedInstanceState != null) {
             currentMode = savedInstanceState.getInt("mode", MODE_SHUFFLE);
@@ -219,7 +220,6 @@ public class MainActivity extends Activity {
         modeChangeListener = null;
     }
 
-    // ============ WRITE_SECURE_SETTINGS 相关 ============
     private boolean hasWriteSecureSettings() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false;
         return checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
@@ -259,7 +259,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ============ 隐藏后台卡片状态 ============
     private boolean isHideRecentsEnabled() {
         SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         return sp.getBoolean(KEY_HIDE_RECENTS, false);
@@ -285,7 +284,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ============ 折叠状态持久化 ============
     private boolean isAdbHintCollapsed() {
         SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         return sp.getBoolean(KEY_ADB_HINT_COLLAPSED, false);
@@ -296,7 +294,6 @@ public class MainActivity extends Activity {
         sp.edit().putBoolean(KEY_ADB_HINT_COLLAPSED, collapsed).apply();
     }
 
-    // ============ UI 构建 ============
     private View buildUI() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -411,7 +408,6 @@ public class MainActivity extends Activity {
         FloatingWindowService.refreshButtonText();
     }
 
-    // ============ 圆角设置弹窗 ============
     private void showSettingsDialog() {
         if (settingsDialog != null && settingsDialog.isShowing()) {
             settingsDialog.dismiss();
@@ -430,7 +426,6 @@ public class MainActivity extends Activity {
         dialogBg.setCornerRadius(dp(24));
         layout.setBackground(dialogBg);
 
-        // ---- 标题 ----
         TextView title = new TextView(this);
         title.setText("模式与全局设置");
         title.setTextSize(18);
@@ -438,7 +433,6 @@ public class MainActivity extends Activity {
         title.setTextColor(Color.parseColor("#2d5a27"));
         layout.addView(title);
 
-        // ---- 模式选择 ----
         TextView modeLabel = new TextView(this);
         modeLabel.setText("转换模式：");
         modeLabel.setTextSize(14);
@@ -497,7 +491,6 @@ public class MainActivity extends Activity {
         modeRow.addView(moxiModeBtn);
         layout.addView(modeRow);
 
-        // ---- 永久无障碍 ADB 提示框 ----
         if (!hasSecure) {
             final String grantCmd = "adb shell pm grant " + getPackageName()
                     + " android.permission.WRITE_SECURE_SETTINGS";
@@ -606,7 +599,6 @@ public class MainActivity extends Activity {
             layout.addView(collapsedBar);
         }
 
-        // ---- ① 无障碍 ----
         TextView accText = new TextView(this);
         if (hasSecure) {
             accText.setText("① 无障碍服务：✓ 已永久开启");
@@ -648,7 +640,6 @@ public class MainActivity extends Activity {
         accBtn.setLayoutParams(accBtnLp);
         layout.addView(accBtn);
 
-        // ---- ② 悬浮窗权限 ----
         TextView overlayText = new TextView(this);
         overlayText.setText("② 悬浮窗权限：" + (overlayGranted ? "✓ 已授予" : "✗ 未授予"));
         overlayText.setTextSize(14);
@@ -678,7 +669,6 @@ public class MainActivity extends Activity {
         overlayBtn.setLayoutParams(overlayBtnLp);
         layout.addView(overlayBtn);
 
-        // ---- 启动 / 关闭悬浮窗 ----
         final boolean floatingRunning = FloatingWindowService.isRunning;
         final Button startBtn = makeMiniButton(floatingRunning ? "关闭悬浮窗" : "启动悬浮窗");
         startBtn.setEnabled(accEnabled && overlayGranted);
@@ -693,7 +683,7 @@ public class MainActivity extends Activity {
                     startService(new Intent(MainActivity.this, FloatingWindowService.class));
                     FloatingWindowService.isRunning = true;
                     startBtn.setText("关闭悬浮窗");
-                    toast("悬浮窗已启动（长按可切换模式）");
+                    toast("悬浮窗已启动");
                 }
             }
         });
@@ -702,6 +692,67 @@ public class MainActivity extends Activity {
         startBtnLp.topMargin = dp(10);
         startBtn.setLayoutParams(startBtnLp);
         layout.addView(startBtn);
+
+        // ---- 灰色分隔线 ----
+        View divider = new View(this);
+        GradientDrawable divBg = new GradientDrawable();
+        divBg.setColor(Color.parseColor("#E4E4E4"));
+        divider.setBackground(divBg);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        divLp.topMargin = dp(16);
+        divLp.bottomMargin = dp(12);
+        divider.setLayoutParams(divLp);
+        layout.addView(divider);
+
+        // ---- 悬浮窗模式选择 ----
+        TextView floatModeLabel = new TextView(this);
+        floatModeLabel.setText("悬浮窗模式：");
+        floatModeLabel.setTextSize(14);
+        floatModeLabel.setTextColor(Color.parseColor("#666666"));
+        layout.addView(floatModeLabel);
+
+        LinearLayout floatModeRow = new LinearLayout(this);
+        floatModeRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams fmLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fmLp.topMargin = dp(8);
+        floatModeRow.setLayoutParams(fmLp);
+
+        final Button classicModeBtn = makeMiniButton(
+                FloatingWindowService.floatMode == FloatingWindowService.FLOAT_MODE_CLASSIC
+                        ? "✓ 经典模式" : "经典模式");
+        classicModeBtn.setLayoutParams(new LinearLayout.LayoutParams(0, dp(40), 1));
+        classicModeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (FloatingWindowService.floatMode != FloatingWindowService.FLOAT_MODE_CLASSIC) {
+                    FloatingWindowService.setFloatMode(MainActivity.this,
+                            FloatingWindowService.FLOAT_MODE_CLASSIC);
+                    showSettingsDialog();
+                    toast("已切换到经典模式");
+                }
+            }
+        });
+        floatModeRow.addView(classicModeBtn);
+
+        final Button compatModeBtn = makeMiniButton(
+                FloatingWindowService.floatMode == FloatingWindowService.FLOAT_MODE_COMPAT
+                        ? "✓ 兼容模式" : "兼容模式");
+        LinearLayout.LayoutParams compatLp = new LinearLayout.LayoutParams(0, dp(40), 1);
+        compatLp.leftMargin = dp(10);
+        compatModeBtn.setLayoutParams(compatLp);
+        compatModeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (FloatingWindowService.floatMode != FloatingWindowService.FLOAT_MODE_COMPAT) {
+                    FloatingWindowService.setFloatMode(MainActivity.this,
+                            FloatingWindowService.FLOAT_MODE_COMPAT);
+                    showSettingsDialog();
+                    toast("已切换到兼容模式");
+                }
+            }
+        });
+        floatModeRow.addView(compatModeBtn);
+        layout.addView(floatModeRow);
 
         // ---- 隐藏后台卡片（开关） ----
         final boolean hideRecentsState = isHideRecentsEnabled();
@@ -717,11 +768,10 @@ public class MainActivity extends Activity {
         });
         LinearLayout.LayoutParams hideTaskLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
-        hideTaskLp.topMargin = dp(10);
+        hideTaskLp.topMargin = dp(12);
         hideTaskBtn.setLayoutParams(hideTaskLp);
         layout.addView(hideTaskBtn);
 
-        // ---- 底部关闭按钮 ----
         Button closeBtn = makeMiniButton("关闭");
         closeBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -742,11 +792,10 @@ public class MainActivity extends Activity {
         Window window = settingsDialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            window.setLayout(dp(300), ViewGroup.LayoutParams.WRAP_CONTENT);
+            window.setLayout(dp(320), ViewGroup.LayoutParams.WRAP_CONTENT);
         }
     }
 
-    // ============ 撤销 WRITE_SECURE_SETTINGS 弹窗 ============
     private void showRevokeSecureSettingsDialog() {
         if (revokeDialog != null && revokeDialog.isShowing()) {
             revokeDialog.dismiss();
@@ -817,7 +866,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ============ 权限检测 ============
     private boolean isAccessibilityEnabled() {
         if (ShufflerAccessibilityService.getInstance() != null) return true;
 
